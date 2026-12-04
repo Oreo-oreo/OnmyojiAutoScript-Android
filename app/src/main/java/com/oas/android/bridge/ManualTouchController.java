@@ -62,7 +62,7 @@ final class ManualTouchController {
         int encoded=action;
         if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP)encoded|=index<<MotionEvent.ACTION_POINTER_INDEX_SHIFT;
         MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),encoded,ids.length,props,coords,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
-        try {setDisplay.invoke(event,display);if(!Boolean.TRUE.equals(inject.invoke(input,event,2)))throw new IllegalStateException("系统拒绝多点触控");}
+        try {setDisplay.invoke(event,display);if(!Boolean.TRUE.equals(inject.invoke(input,event,0)))throw new IllegalStateException("系统拒绝多点触控");}
         finally {event.recycle();}
     }
 }

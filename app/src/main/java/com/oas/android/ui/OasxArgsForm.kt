@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -19,8 +20,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -46,17 +49,30 @@ class OasxFormModel(
     val working: JSONObject = JSONObject(initialValue.toString())
     var version by mutableIntStateOf(0)
         private set
+    var resetEpoch by mutableIntStateOf(0)
+        private set
     val dirtyPaths = mutableStateMapOf<String, Boolean>()
     val invalidPaths = mutableStateMapOf<String, String>()
+    private val originalValues = mutableMapOf<String, String?>()
 
     fun label(key: String): String {
         val translated = labels.optString(key, key)
         return translated.ifBlank { key }
     }
 
-    fun markDirty(path: String) {
+    fun recordOriginal(path: String, value: Any?) {
+        if(!originalValues.containsKey(path)) {
+            originalValues[path] = normalizeValue(value)
+        }
+    }
+
+    fun markDirty(path: String, currentValue: Any? = null, checkOriginal: Boolean = false) {
         invalidPaths.remove(path)
-        dirtyPaths[path] = true
+        if(checkOriginal && originalValues.containsKey(path) && originalValues[path] == normalizeValue(currentValue)) {
+            dirtyPaths.remove(path)
+        } else {
+            dirtyPaths[path] = true
+        }
         version++
     }
 
@@ -66,10 +82,18 @@ class OasxFormModel(
         version++
     }
 
+    fun clearInvalid(path: String) {
+        if(invalidPaths.remove(path) != null) {
+            dirtyPaths.remove(path)
+        }
+    }
+
     fun commitSaved() {
         initialSnapshot = JSONObject(working.toString())
+        originalValues.clear()
         dirtyPaths.clear()
         invalidPaths.clear()
+        resetEpoch++
         version++
     }
 
@@ -78,10 +102,15 @@ class OasxFormModel(
         val keys = working.keys().asSequence().toList()
         keys.forEach { working.remove(it) }
         fresh.keys().forEach { k -> working.put(k, fresh.get(k)) }
+        originalValues.clear()
         dirtyPaths.clear()
         invalidPaths.clear()
+        resetEpoch++
         version++
     }
+
+    private fun normalizeValue(value: Any?): String? =
+        if(value == null || value == JSONObject.NULL) null else value.toString()
 
     fun resolve(schema: JSONObject): JSONObject {
         if(schema.has("\$ref")) {
@@ -235,12 +264,6 @@ fun OasxTaskParameterPanel(
                     Icon(painterResource(R.drawable.ic_oasx_copy), "复制任务 JSON", modifier = Modifier.size(18.dp))
                 }
             }
-            if(dirtyCount > 0) {
-                TextButton(
-                    onClick = { save(false) },
-                    enabled = form != null && !controller.editorBusy
-                ) { Text("保存") }
-            }
             if(task?.runnable == true) {
                 FilledTonalButton(
                     onClick = { save(true) },
@@ -272,9 +295,10 @@ fun OasxTaskParameterPanel(
             val topKeys = remember(id, definition) {
                 props?.keys()?.asSequence()?.filter { it !in hiddenTopKeys }?.toList().orEmpty()
             }
+            val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 12.dp),
+                contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 12.dp + imeBottom),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(topKeys, key = { "$id-$it" }) { key ->
@@ -295,15 +319,17 @@ fun OasxTaskParameterPanel(
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.24f)
                         ) {
                             Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                val currentVal = if(form.working.has(key)) form.working.get(key) else form.defaultValue(propSchema)
+                                form.recordOriginal(key, currentVal)
                                 OasxSchemaField(
                                     model = form,
                                     schema = propSchema,
                                     path = key,
                                     name = key,
-                                    currentValue = if(form.working.has(key)) form.working.get(key) else form.defaultValue(propSchema),
+                                    currentValue = currentVal,
                                     onUpdate = { next ->
                                         form.working.put(key, next)
-                                        form.markDirty(key)
+                                        form.markDirty(key, next, checkOriginal = true)
                                     }
                                 )
                             }
@@ -313,14 +339,15 @@ fun OasxTaskParameterPanel(
             }
         }
 
-        // OASX ArgsDraftBar when changes are staged, or subtle save prompt
-        if(dirtyCount > 0 && form != null) {
+        // OASX ArgsDraftBar: always anchored at the bottom without lifting above the IME.
+        if(form != null) {
+            val barPadding = if(showTopTitleBar) Modifier.navigationBarsPadding() else Modifier
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth().then(barPadding).padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -330,11 +357,14 @@ fun OasxTaskParameterPanel(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    TextButton(onClick = { form.discard() }) { Text("取消") }
+                    TextButton(onClick = {
+                        form.discard()
+                        onBack()
+                    }) { Text("取消") }
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = { save(false) },
-                        enabled = !controller.editorBusy,
+                        enabled = dirtyCount > 0 && !controller.editorBusy,
                         shape = RoundedCornerShape(10.dp)
                     ) { Text("保存配置") }
                 }
@@ -455,6 +485,7 @@ private fun OasxGroupCard(
                             if(data.has(memberKey)) data.get(memberKey)
                             else model.defaultValue(propSchema).also { data.put(memberKey, it) }
                         }
+                        model.recordOriginal(memberPath, current)
                         OasxSchemaField(
                             model = model,
                             schema = propSchema,
@@ -463,7 +494,7 @@ private fun OasxGroupCard(
                             currentValue = current,
                             onUpdate = { next ->
                                 data.put(memberKey, next)
-                                model.markDirty(memberPath)
+                                model.markDirty(memberPath, next, checkOriginal = true)
                             }
                         )
                     }
@@ -623,7 +654,7 @@ private fun OasxSchemaField(
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if(name.isNotEmpty()) Text(model.label(name), style = MaterialTheme.typography.bodyMedium)
             entries.forEach { entryKey ->
-                var keyText by remember(entryKey, version) { mutableStateOf(entryKey) }
+                var keyText by remember(model, entryKey, model.resetEpoch) { mutableStateOf(entryKey) }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
@@ -786,9 +817,10 @@ private fun OasxSchemaField(
                     )
                 }
                 else -> {
+                    val focusManager = LocalFocusManager.current
                     val initialText = if(liveValue == null || liveValue == JSONObject.NULL) "" else liveValue.toString()
-                    var text by remember(path, version) { mutableStateOf(initialText) }
-                    var inputError by remember(path, version) { mutableStateOf<String?>(null) }
+                    var text by remember(model, path, model.resetEpoch) { mutableStateOf(initialText) }
+                    val inputError = model.invalidPaths[path]
                     val isPassword = name.lowercase().matches(Regex(".*(password|token|secret).*"))
                     val isMultiLine = type == "multi_line"
                     val keyboardType = when(type) {
@@ -797,23 +829,39 @@ private fun OasxSchemaField(
                     }
                     OutlinedTextField(
                         value = text,
-                        onValueChange = { next ->
+                        onValueChange = { rawNext ->
+                            val next = when(type) {
+                                "integer" -> rawNext.filter { it.isDigit() || it == '-' }
+                                "number" -> rawNext.filter { it.isDigit() || it == '-' || it == '.' }
+                                else -> rawNext
+                            }
                             text = next
                             when(type) {
                                 "integer" -> {
-                                    val parsed = next.trim().toLongOrNull()
-                                    if(parsed == null) { inputError = "请输入整数"; model.markInvalid(path, "${model.label(name)} 需为整数") }
-                                    else { inputError = null; onUpdate(parsed) }
+                                    val trimmed = next.trim()
+                                    val parsed = trimmed.toLongOrNull()
+                                    val min = if(resolved.has("minimum")) resolved.optDouble("minimum", Double.NaN) else Double.NaN
+                                    val max = if(resolved.has("maximum")) resolved.optDouble("maximum", Double.NaN) else Double.NaN
+                                    when {
+                                        parsed == null -> model.markInvalid(path, "${model.label(name)} 需为整数")
+                                        !min.isNaN() && parsed < min -> model.markInvalid(path, "${model.label(name)} 最小值为 ${formatBound(min)}")
+                                        !max.isNaN() && parsed > max -> model.markInvalid(path, "${model.label(name)} 最大值为 ${formatBound(max)}")
+                                        else -> { model.clearInvalid(path); onUpdate(parsed) }
+                                    }
                                 }
                                 "number" -> {
-                                    val parsed = next.trim().toDoubleOrNull()
-                                    if(parsed == null) { inputError = "请输入数字"; model.markInvalid(path, "${model.label(name)} 需为数字") }
-                                    else { inputError = null; onUpdate(parsed) }
+                                    val trimmed = next.trim()
+                                    val parsed = trimmed.toDoubleOrNull()
+                                    val min = if(resolved.has("minimum")) resolved.optDouble("minimum", Double.NaN) else Double.NaN
+                                    val max = if(resolved.has("maximum")) resolved.optDouble("maximum", Double.NaN) else Double.NaN
+                                    when {
+                                        parsed == null -> model.markInvalid(path, "${model.label(name)} 需为数字")
+                                        !min.isNaN() && parsed < min -> model.markInvalid(path, "${model.label(name)} 最小值为 ${formatBound(min)}")
+                                        !max.isNaN() && parsed > max -> model.markInvalid(path, "${model.label(name)} 最大值为 ${formatBound(max)}")
+                                        else -> { model.clearInvalid(path); onUpdate(parsed) }
+                                    }
                                 }
-                                else -> {
-                                    inputError = null
-                                    onUpdate(next)
-                                }
+                                else -> { model.clearInvalid(path); onUpdate(next) }
                             }
                         },
                         isError = inputError != null,
@@ -821,7 +869,13 @@ private fun OasxSchemaField(
                         singleLine = !isMultiLine,
                         minLines = if(isMultiLine) 3 else 1,
                         visualTransformation = if(isPassword) PasswordVisualTransformation() else VisualTransformation.None,
-                        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = keyboardType,
+                            imeAction = if(isMultiLine) ImeAction.Default else ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { focusManager.clearFocus() }
+                        ),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -947,6 +1001,9 @@ private fun OasxDateTimeInput(value: String, onUpdate: (Any) -> Unit) {
         )
     }
 }
+
+private fun formatBound(value: Double): String =
+    if(value == value.toLong().toDouble()) value.toLong().toString() else value.toString()
 
 private fun descriptionOf(model: OasxFormModel, schema: JSONObject): String? {
     val raw = schema.optString("description")

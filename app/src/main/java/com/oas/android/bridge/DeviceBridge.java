@@ -839,13 +839,27 @@ public final class DeviceBridge extends IDeviceBridge.Stub {
         });
     }
 
+    private static final int INJECT_MODE_ASYNC = 0;
+    private volatile boolean touchVerified;
+
     private void send(Object input, Method inject, Method setDisplay, long down, int action, float x, float y) throws Exception {
-        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
-        try {
-            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-            setDisplay.invoke(event, displayId);
-            if (!Boolean.TRUE.equals(inject.invoke(input, event, 2))) throw new IllegalStateException("系统拒绝触控，请检查 USB 调试安全设置");
-        } finally { event.recycle(); }
+        for (int attempt = 0; attempt < 3; attempt++) {
+            MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+            try {
+                event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                setDisplay.invoke(event, displayId);
+                if (Boolean.TRUE.equals(inject.invoke(input, event, INJECT_MODE_ASYNC))) {
+                    touchVerified = true;
+                    return;
+                }
+            } finally { event.recycle(); }
+            if (action == MotionEvent.ACTION_CANCEL) return;
+            if (attempt < 2) SystemClock.sleep(80L * (attempt + 1));
+        }
+        if (touchVerified) {
+            throw new IllegalStateException("触控被系统临时拒绝（可能因息屏、锁屏或焦点切换），请重试");
+        }
+        throw new IllegalStateException("系统拒绝触控，请检查 USB 调试安全设置");
     }
 
     @Override public void spawnShellBridge(String apkPath, String token) {
