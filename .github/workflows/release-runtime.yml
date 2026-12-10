@@ -125,3 +125,24 @@ jobs:
             dist/update/update.json
             dist/update/oas-runtime.zip
             dist/update/manifest.json
+
+      - name: Sync Hot-Update Assets to Personal Server (if configured)
+        if: steps.export.outputs.changed == 'true'
+        env:
+          OAS_PANEL_URL: ${{ secrets.OAS_PANEL_URL }}
+          OAS_PANEL_TOKEN: ${{ secrets.OAS_PANEL_TOKEN }}
+        run: |
+          if [ -z "$OAS_PANEL_URL" ] || [ -z "$OAS_PANEL_TOKEN" ]; then
+            echo "OAS_PANEL_URL or OAS_PANEL_TOKEN not set; skipping personal server sync."
+            exit 0
+          fi
+          BASE="${OAS_PANEL_URL%/}"
+          for f in dist/update/oas-runtime.zip dist/update/manifest.json dist/update/update.json; do
+            name="$(basename "$f")"
+            echo "Uploading $name to $BASE..."
+            curl -fsSL --retry 3 -X POST \
+              -H "X-Auth-Token: $OAS_PANEL_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@$f" \
+              "$BASE/api/ci/upload_release?filename=$name"
+          done

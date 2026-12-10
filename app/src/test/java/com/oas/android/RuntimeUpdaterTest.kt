@@ -32,11 +32,10 @@ class RuntimeUpdaterTest {
     @Test
     fun fallbackProtectionAppliesForBothAutoSwitchAndManualFallbackUrl() {
         assertTrue(RuntimeUpdater.shouldProtectAgainstDowngrade(RuntimeUpdater.FALLBACK_MANIFEST_URL, autoSwitchedToFallback = false))
-        assertTrue(RuntimeUpdater.shouldProtectAgainstDowngrade("https://gitcode.com/kongdr418/oasa-releases/releases/download/latest/update.json", autoSwitchedToFallback = false))
-        assertTrue(RuntimeUpdater.shouldProtectAgainstDowngrade("https://file-cdn.gitcode.com/11492580/releases/abc/update.json", autoSwitchedToFallback = false))
+        assertTrue(RuntimeUpdater.shouldProtectAgainstDowngrade("http://115.159.116.65:12800/updates/update.json", autoSwitchedToFallback = false))
         assertTrue(RuntimeUpdater.shouldProtectAgainstDowngrade(RuntimeUpdater.DEFAULT_MANIFEST_URL, autoSwitchedToFallback = true))
         assertFalse(RuntimeUpdater.shouldProtectAgainstDowngrade(RuntimeUpdater.DEFAULT_MANIFEST_URL, autoSwitchedToFallback = false))
-        assertFalse(RuntimeUpdater.isFallbackSiteUrl("https://gitcode.com.evil.com/kongdr418/oasa-releases/releases/download/latest/update.json"))
+        assertFalse(RuntimeUpdater.isFallbackSiteUrl("http://115.159.116.65:12800.evil.com/updates/update.json"))
     }
 
     @Test

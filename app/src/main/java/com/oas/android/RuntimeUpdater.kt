@@ -32,7 +32,7 @@ data class RemoteUpdateInfo(
 object RuntimeUpdater {
     const val DEFAULT_MANIFEST_URL =
         "https://github.com/Oreo-oreo/OnmyojiAutoScript-Android/releases/latest/download/update.json"
-    const val FALLBACK_SITE_BASE = "https://gitcode.com/kongdr418/oasa-releases/releases/download/latest"
+    const val FALLBACK_SITE_BASE = "http://115.159.116.65:12800/updates"
     const val FALLBACK_MANIFEST_URL = "$FALLBACK_SITE_BASE/update.json"
     const val FALLBACK_RUNTIME_ARCHIVE_URL = "$FALLBACK_SITE_BASE/oas-runtime.zip"
     const val FALLBACK_RUNTIME_MANIFEST_URL = "$FALLBACK_SITE_BASE/manifest.json"
@@ -73,10 +73,7 @@ object RuntimeUpdater {
     internal fun isFallbackSiteUrl(url: String): Boolean {
         val lower = url.trim().lowercase(Locale.ROOT)
         val base = FALLBACK_SITE_BASE.lowercase(Locale.ROOT)
-        return lower == base ||
-            lower.startsWith("$base/") ||
-            lower.startsWith("https://file-cdn.gitcode.com/") ||
-            lower.startsWith("https://file.gitcode.com/")
+        return lower == base || lower.startsWith("$base/")
     }
 
     internal fun shouldProtectAgainstDowngrade(effectiveManifestUrl: String, autoSwitchedToFallback: Boolean): Boolean {
@@ -208,7 +205,8 @@ object RuntimeUpdater {
     fun checkUpdate(context: Context, manifestUrl: String, mirrorPrefix: String): RemoteUpdateInfo {
         val rawManifest = manifestUrl.ifBlank { DEFAULT_MANIFEST_URL }
         val primaryTarget = applyMirror(rawManifest, mirrorPrefix)
-        val canFallback = false
+        val canFallback = isOfficialGithubUrl(rawManifest) &&
+            !primaryTarget.startsWith(FALLBACK_SITE_BASE, ignoreCase = true)
 
         var usedFallback = false
         val (json, effectiveManifestUrl) = try {
