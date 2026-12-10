@@ -371,8 +371,8 @@ class RemoteSyncService : Service() {
                 }
                 "create_preset" -> {
                     val name = payload.getString("name")
-                    val source = payload.optString("source", "").ifBlank { null }
-                    val importJson = payload.optString("importJson", "").ifBlank { null }
+                    val source = optNullableString(payload, "source")
+                    val importJson = optNullableString(payload, "importJson")
                     val bundle = JSONObject(engine().callAttr("create_preset", name, source, importJson).toString())
                     applyBundleToPrefs(bundle)
                     statePatch = buildSnapshotPatch(name)
@@ -398,8 +398,8 @@ class RemoteSyncService : Service() {
                     statePatch = JSONObject().put("errorDetail", detail)
                 }
                 "start_script" -> {
-                    val preset = payload.optString("preset", activePreset()).ifBlank { activePreset() }
-                    val task = payload.optString("task", "").ifBlank { null }
+                    val preset = optNullableString(payload, "preset") ?: activePreset()
+                    val task = optNullableString(payload, "task")
                     startScriptRemotely(preset, task)
                     statePatch = buildSnapshotPatch(preset)
                 }
@@ -447,6 +447,12 @@ class RemoteSyncService : Service() {
                 .putExtra("engineTask", task)
                 .putExtra("preset", preset)
         )
+    }
+
+    private fun optNullableString(obj: JSONObject, key: String): String? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val v = obj.optString(key, "").trim()
+        return if (v.isEmpty() || v == "null") null else v
     }
 
     private fun activePreset(): String =
