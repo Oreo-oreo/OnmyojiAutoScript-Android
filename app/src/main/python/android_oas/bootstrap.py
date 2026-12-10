@@ -647,7 +647,9 @@ def _save_task_config(name,data,settings):
     replacement=type(old).model_validate(json.loads(str(data)))
     if name=='AutoCheckinBigGod' and not replacement.checkin_config.manual_claim:
         raise ValueError('手机版大神签到使用无需 Root 的界面领取模式，请保持“手动领取”开启')
-    setattr(settings.model,entry['configKey'],replacement);settings.save()
+    setattr(settings.model,entry['configKey'],replacement)
+    if entry['configKey']=='script':_normalize_android_device(settings)
+    settings.save()
     _wakeup_event.set();_notify_state()
     return _task_config(name,settings)
 
@@ -1023,3 +1025,65 @@ def _audit_entries():
             report.append(dict(task=entry['id'],status='ready',runMethod=task.run.__qualname__,constructed=True))
         except Exception as error:report.append(dict(task=entry['id'],status='failed',detail=str(error),traceback=traceback.format_exc()))
     return json.dumps(report,ensure_ascii=False)
+
+def remote_schema_bundle(preset=None):
+    with _config_lock:
+        name=_config_name if preset is None else _validate_preset_name(preset)
+        settings=config(name)
+        translations=json.loads(labels())
+        entries=json.loads(catalog(settings))
+        schemas={}
+        for entry in entries:
+            tid=entry['id']
+            cfg=json.loads(_task_config(tid,settings))
+            schemas[tid]=dict(configKey=entry['configKey'],schema=cfg.get('schema') or {})
+        return json.dumps(dict(labels=translations,schemas=schemas),ensure_ascii=False)
+
+def remote_state_snapshot(preset=None):
+    with _config_lock:
+        name=_config_name if preset is None else _validate_preset_name(preset)
+        settings=config(name)
+        if name==_config_name:settings.save()
+        path=_root/'config'/f'{name}.json'
+        preset_values=json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else {}
+        return json.dumps(dict(
+            activePreset=name,
+            runningTask=_running_task if _active else '',
+            active=bool(_active or _schedule_active),
+            presets=json.loads(_list_presets(name,settings)),
+            dashboard=_dashboard(name,settings),
+            presetValues=preset_values,
+            errorLogs=json.loads(list_error_logs(30)),
+            pythonLogs=list(_recent_logs)[-120:],
+        ),ensure_ascii=False)
+
+def remote_apply_preset_json(preset,import_json):
+    global _config,_config_name
+    with _config_lock:
+        if _active or _schedule_active:
+            raise RuntimeError('任务或调度运行中，请先停止后再覆盖整份预设（单个任务可直接修改保存）')
+        clean=_validate_preset_name(preset)
+        raw=json.loads(str(import_json))
+        if not isinstance(raw,dict):
+            raise ValueError('导入 JSON 顶层必须是对象')
+        raw['config_name']=clean
+        device=raw.setdefault('script',{}).setdefault('device',{})
+        device['control_method']='adb'
+        device['screenshot_method']='ADB'
+        device['serial']='android-shizuku'
+        if _host is not None:
+            try:device['package_name']=str(_host.gamePackage())
+            except Exception:pass
+        config_dir=_root/'config'
+        config_dir.mkdir(parents=True,exist_ok=True)
+        target=config_dir/f'{clean}.json'
+        backup=target.read_text(encoding='utf-8') if target.is_file() else None
+        try:
+            target.write_text(json.dumps(raw,ensure_ascii=False,indent=2),encoding='utf-8')
+            settings=_load_config(clean)
+        except Exception:
+            if backup is not None:target.write_text(backup,encoding='utf-8')
+            elif target.exists():target.unlink()
+            raise
+        _config_name=clean;_config=settings
+        return remote_state_snapshot(clean)

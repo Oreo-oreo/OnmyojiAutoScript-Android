@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent { OasAppScreen(controller) }
+        RemoteSyncService.syncServiceState(this)
     }
 
     override fun onResume() {

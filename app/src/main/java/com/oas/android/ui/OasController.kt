@@ -122,13 +122,20 @@ class OasController(private val activity: Activity) {
     var capturingScreenshot by mutableStateOf(false); private set
     var exportingErrorMarkdown by mutableStateOf(false); private set
     var lastResult by mutableStateOf(activity.getSharedPreferences("task_records", 0).getString("last", "") ?: ""); private set
+    var remoteSyncEnabled by mutableStateOf(preferences.getBoolean(RemoteSyncService.PREF_ENABLED, false)); private set
+    var remoteServerUrl by mutableStateOf(preferences.getString(RemoteSyncService.PREF_URL, RemoteSyncService.DEFAULT_SERVER_URL) ?: RemoteSyncService.DEFAULT_SERVER_URL); private set
+    var remoteAuthToken by mutableStateOf(preferences.getString(RemoteSyncService.PREF_TOKEN, "") ?: ""); private set
+    var remoteSyncOnline by mutableStateOf(RemoteSyncState.online); private set
+    var remoteSyncStatus by mutableStateOf(RemoteSyncState.statusText); private set
     var onPickJsonFile: (((String, String) -> Unit) -> Unit)? = null
     var onSaveJsonFile: ((String, ByteArray) -> Unit)? = null
     var onSaveMarkdownFile: ((String, ByteArray) -> Unit)? = null
     private val listener = Runnable { sync() }
+    private val remoteListener = Runnable { ui { remoteSyncOnline = RemoteSyncState.online; remoteSyncStatus = RemoteSyncState.statusText } }
 
     init {
         session.addListener(listener)
+        RemoteSyncState.addListener(remoteListener)
         com.oas.android.FloatingOverlayController.addVisibilityListener(overlayListener)
         tasks = cachedTasks(activePreset)
         val cachedPresets = preferences.getString("presetSummary", null)
@@ -836,6 +843,32 @@ class OasController(private val activity: Activity) {
             .apply()
         notify("更新源已保存")
     }
+    fun saveRemoteSyncConfig(enabled: Boolean, url: String, token: String) {
+        val cleanUrl = RemoteSyncService.normalizeBaseUrl(url.ifBlank { RemoteSyncService.DEFAULT_SERVER_URL })
+        val cleanToken = token.trim()
+        if(enabled && (cleanUrl.isEmpty() || cleanToken.isEmpty())) {
+            notify("请填写服务器地址和访问密钥")
+            return
+        }
+        remoteSyncEnabled = enabled
+        remoteServerUrl = cleanUrl
+        remoteAuthToken = cleanToken
+        preferences.edit()
+            .putBoolean(RemoteSyncService.PREF_ENABLED, enabled)
+            .putString(RemoteSyncService.PREF_URL, cleanUrl)
+            .putString(RemoteSyncService.PREF_TOKEN, cleanToken)
+            .apply()
+        if(enabled && Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3)
+        }
+        RemoteSyncService.syncServiceState(activity, syncNow = enabled)
+        notify(if(enabled) "远程控制台已保存并连接" else "远程同步已关闭")
+    }
+    fun triggerRemoteSyncNow() {
+        if(!remoteSyncEnabled) { notify("请先在设置中开启远程同步"); return }
+        RemoteSyncService.syncServiceState(activity, syncNow = true)
+        notify("已触发立即同步到服务器")
+    }
     fun checkUpdates() {
         if(updateBusy) return
         updateBusy = true; updateProgress = 0f; updateStatus = "正在检查更新…"
@@ -1008,7 +1041,7 @@ class OasController(private val activity: Activity) {
         catch(_: Exception) { null }
     }
     private fun detectPackage(): String = candidates.firstOrNull { try { activity.packageManager.getApplicationInfo(it, 0); true } catch(_: Exception) { false } } ?: candidates[0]
-    fun dispose() { disposed = true; session.removeListener(listener); com.oas.android.FloatingOverlayController.removeVisibilityListener(overlayListener); executor.shutdownNow() }
+    fun dispose() { disposed = true; session.removeListener(listener); RemoteSyncState.removeListener(remoteListener); com.oas.android.FloatingOverlayController.removeVisibilityListener(overlayListener); executor.shutdownNow() }
     companion object {
         val candidates = listOf("com.netease.onmyoji", "com.netease.onmyoji.wyzymnqsd_cps", "com.netease.onmyoji.bili", "com.netease.onmyoji.mi", "com.netease.onmyoji.huawei", "com.netease.onmyoji.vivo", "com.netease.onmyoji.nearme.gamecenter", "com.netease.onmyoji.m4399", "com.tencent.tmgp.yys.zqb")
     }

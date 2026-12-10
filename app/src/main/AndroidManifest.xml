@@ -13,7 +13,8 @@
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
     </queries>
     <application android:name=".OasApp" android:label="OASA" android:theme="@style/OasNativeTheme"
-        android:allowBackup="false" android:supportsRtl="true" android:icon="@drawable/oasx_logo">
+        android:allowBackup="false" android:supportsRtl="true" android:icon="@drawable/oasx_logo"
+        android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
             android:screenOrientation="portrait">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
@@ -24,6 +25,9 @@
             android:taskAffinity="com.oas.android.probe" android:excludeFromRecents="true" android:resizeableActivity="true" />
         <service android:name=".MonitorService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated Onmyoji screen recognition on a Shizuku virtual display" />
+        </service>
+        <service android:name=".RemoteSyncService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated background sync with personal remote configuration server" />
         </service>
         <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku"
             android:enabled="true" android:exported="true" android:multiprocess="false"

@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.oas.android.BuildConfig
 import com.oas.android.RuntimeUpdater
@@ -20,6 +22,7 @@ import com.oas.android.RuntimeUpdater
 @Composable
 fun SettingsScreen(controller: OasController, onDevice: () -> Unit, onEdit: (String) -> Unit, onInfo: (String, String) -> Unit) {
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var showRemoteDialog by remember { mutableStateOf(false) }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(12.dp),
@@ -113,12 +116,99 @@ fun SettingsScreen(controller: OasController, onDevice: () -> Unit, onEdit: (Str
                 )
             }
         }
+        item {
+            OasSettingCard("服务器远程控制台") {
+                SettingItemRow(
+                    title = "大屏网页配表与远程控制",
+                    subtitle = "${controller.remoteSyncStatus} · ${controller.remoteServerUrl}",
+                    trailing = {
+                        Text(
+                            if (controller.remoteSyncOnline) "在线" else if (controller.remoteSyncEnabled) "重连中" else "未开启",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (controller.remoteSyncOnline) OasDesignTokens.StatusColors.RunningAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    },
+                    onClick = { showRemoteDialog = true }
+                )
+            }
+        }
         item { SystemSettings(controller) }
     }
 
     if(showUpdateDialog) {
         UpdateDialog(controller = controller, onDismiss = { showUpdateDialog = false })
     }
+    if(showRemoteDialog) {
+        RemoteSyncDialog(controller = controller, onDismiss = { showRemoteDialog = false })
+    }
+}
+
+@Composable
+private fun RemoteSyncDialog(controller: OasController, onDismiss: () -> Unit) {
+    var enabled by remember(controller.remoteSyncEnabled) { mutableStateOf(controller.remoteSyncEnabled) }
+    var urlInput by remember(controller.remoteServerUrl) { mutableStateOf(controller.remoteServerUrl) }
+    var tokenInput by remember(controller.remoteAuthToken) { mutableStateOf(controller.remoteAuthToken) }
+    var showToken by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("服务器远程控制台") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "开启后可在电脑浏览器大屏编辑全部任务配置、查看实时日志并远程启停脚本。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("启用后台同步服务", style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                }
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text("服务器控制台地址") },
+                    placeholder = { Text(com.oas.android.RemoteSyncService.DEFAULT_SERVER_URL) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = { tokenInput = it },
+                    label = { Text("访问密钥 (Token)") },
+                    singleLine = true,
+                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { showToken = !showToken }) {
+                            Text(if (showToken) "隐藏" else "显示")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "当前状态：${controller.remoteSyncStatus}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                controller.saveRemoteSyncConfig(enabled, urlInput, tokenInput)
+                onDismiss()
+            }) { Text("保存并应用") }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (controller.remoteSyncEnabled) {
+                    TextButton(onClick = { controller.triggerRemoteSyncNow() }) { Text("立即同步") }
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        }
+    )
 }
 
 @Composable
