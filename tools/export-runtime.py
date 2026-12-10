@@ -47,6 +47,40 @@ with zipfile.ZipFile(destination/'oas-runtime.zip','w',compression=zipfile.ZIP_D
             'tasks/Quiz/script_task.py':b'from module.device.screenshot import Screenshot',
         }
         if name in removed_imports:data=data.replace(removed_imports[name],b'# Android: unused desktop-only import removed')
+        if name=='module/atom/image.py':
+            text=data.decode('utf-8-sig')
+            if 'ROI_BACK_EXPAND = 2' in text:
+                text=text.replace('ROI_BACK_EXPAND = 2','ROI_BACK_EXPAND = 6',1)
+            elif 'self.roi_front: list = list(roi_front)' in text and 'self.roi_back = roi_back' in text:
+                nl='\r\n' if '\r\n' in text else '\n'
+                target=f'        self.roi_front: list = list(roi_front){nl}        self.roi_back = roi_back'
+                repl=(
+                    f'        self.roi_front: list = list(roi_front){nl}'
+                    f'        bx, by, bw, bh = roi_back{nl}'
+                    f'        fx, fy, fw, fh = roi_front{nl}'
+                    f'        if ({nl}'
+                    f'            method in (self.METHOD_TEMPLATE_MATCH, self.METHOD_MASKED_TEMPLATE_MATCH, self.METHOD_MULTI_SCALE_TEMPLATE_MATCH){nl}'
+                    f'            and (bx, by, bw, bh) == (fx, fy, fw, fh){nl}'
+                    f'            and 0 < bw <= 400 and 0 < bh <= 400{nl}'
+                    f'        ):{nl}'
+                    f'            nx = max(0, bx - 6){nl}'
+                    f'            ny = max(0, by - 6){nl}'
+                    f'            nw = min(1280 - nx, bx + bw + 6 - nx){nl}'
+                    f'            nh = min(720 - ny, by + bh + 6 - ny){nl}'
+                    f'            self.roi_back = (nx, ny, nw, nh){nl}'
+                    f'        else:{nl}'
+                    f'            self.roi_back = roi_back'
+                )
+                text=text.replace(target,repl,1)
+            data=text.encode('utf-8')
+        if name=='tasks/GameUi/navigator.py':
+            text=data.decode('utf-8-sig')
+            nl='\r\n' if '\r\n' in text else '\n'
+            target=f'            and source.key == "page_town"{nl}'
+            repl=f'            and (source.key == "page_town" or (source.key == "page_main" and destination.key == "page_town")){nl}'
+            if target in text:
+                text=text.replace(target,repl,1)
+            data=text.encode('utf-8')
         archive.writestr(name,data)
         manifest.append(dict(path=name,size=len(data),sha256=hashlib.sha256(data).hexdigest()))
         if path.suffix=='.py':

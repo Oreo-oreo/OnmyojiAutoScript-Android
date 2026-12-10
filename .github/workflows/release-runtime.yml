@@ -1,6 +1,8 @@
 name: Publish OAS Script Hot-Update
 
 on:
+  schedule:
+    - cron: '0 22 * * *'
   workflow_dispatch:
     inputs:
       oas_repo:
@@ -14,11 +16,11 @@ on:
       release_tag:
         description: 'Release tag to update or create'
         required: true
-        default: 'v1.0.1'
+        default: 'v1.0.7'
       runtime_notes:
         description: 'Release notes shown inside OASA updater'
         required: false
-        default: '同步上游 OAS 任务与资源更新'
+        default: '自动同步 OAS 任务与资源更新（含红手指兼容补丁）'
 
 permissions:
   contents: write
@@ -32,8 +34,8 @@ jobs:
 
       - name: Clone upstream OAS
         env:
-          OAS_REPO: ${{ github.event.inputs.oas_repo }}
-          OAS_REF: ${{ github.event.inputs.oas_ref }}
+          OAS_REPO: ${{ github.event.inputs.oas_repo || 'kongdr418/OnmyojiAutoScript' }}
+          OAS_REF: ${{ github.event.inputs.oas_ref || 'mine' }}
         run: |
           git clone --depth=1 --branch "$OAS_REF" "https://github.com/${OAS_REPO}.git" upstream-oas
 
@@ -48,7 +50,8 @@ jobs:
         run: |
           mkdir -p upstream-oas/toolkit/Lib/site-packages
           pip install --no-deps --target upstream-oas/toolkit/Lib/site-packages paho-mqtt onepush
-          curl -fsSL "https://github.com/${REPO_NAME}/releases/latest/download/oas-runtime.zip" -o /tmp/prev-runtime.zip
+          curl -fsSL "https://github.com/${REPO_NAME}/releases/latest/download/oas-runtime.zip" -o /tmp/prev-runtime.zip || \
+            curl -fsSL "https://github.com/kongdr418/OnmyojiAutoScript-Android/releases/latest/download/oas-runtime.zip" -o /tmp/prev-runtime.zip
           python - << 'PY'
           import zipfile
           from pathlib import Path
@@ -63,16 +66,18 @@ jobs:
           rm -f /tmp/prev-runtime.zip
 
       - name: Export oas-runtime.zip and update.json
+        id: export
         env:
-          RUNTIME_NOTES: ${{ github.event.inputs.runtime_notes }}
+          RUNTIME_NOTES: ${{ github.event.inputs.runtime_notes || '自动同步 OAS 任务与资源更新（含红手指兼容补丁）' }}
           REPO_NAME: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           python tools/export-runtime.py --source upstream-oas
           mkdir -p dist/update
           cp app/src/main/assets/runtime/oas-runtime.zip dist/update/oas-runtime.zip
           cp app/src/main/assets/runtime/manifest.json dist/update/manifest.json
           python - << 'PY'
-          import datetime, hashlib, json, os, re
+          import datetime, hashlib, json, os, re, urllib.request
           from pathlib import Path
           gradle = Path('app/build.gradle.kts').read_text(encoding='utf-8')
           app_ver = re.search(r'versionName\s*=\s*"([^"]+)"', gradle).group(1)
@@ -80,6 +85,21 @@ jobs:
           sha = hashlib.sha256(Path('dist/update/oas-runtime.zip').read_bytes()).hexdigest()
           repo = os.environ['REPO_NAME']
           base = f'https://github.com/{repo}/releases/latest/download'
+
+          changed = True
+          if os.environ.get('EVENT_NAME') == 'schedule':
+              try:
+                  with urllib.request.urlopen(f'{base}/update.json', timeout=15) as resp:
+                      prev = json.loads(resp.read().decode('utf-8'))
+                  if prev.get('runtimeSha256', '').lower() == sha.lower():
+                      changed = False
+                      print('Runtime SHA-256 unchanged; skipping release publish.')
+              except Exception as exc:
+                  print('No previous update.json or fetch failed, proceeding:', exc)
+
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write(f'changed={str(changed).lower()}\n')
+
           payload = {
               'runtimeVersion': datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime('%Y.%m.%d.%H%M'),
               'runtimeArchiveUrl': f'{base}/oas-runtime.zip',
@@ -96,20 +116,12 @@ jobs:
           PY
 
       - name: Upload hot-update assets to GitHub Release
+        if: steps.export.outputs.changed == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.release_tag }}
-          name: OASA ${{ github.event.inputs.release_tag }}
+          tag_name: ${{ github.event.inputs.release_tag || 'v1.0.7' }}
+          name: OASA ${{ github.event.inputs.release_tag || 'v1.0.7' }}
           files: |
             dist/update/update.json
             dist/update/oas-runtime.zip
             dist/update/manifest.json
-
-      - name: Mirror Hot-Update Assets to GitCode (if GITCODE_TOKEN is set)
-        env:
-          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
-        run: |
-          python tools/sync-gitcode-release.py \
-            --update-json dist/update/update.json \
-            --runtime-zip dist/update/oas-runtime.zip \
-            --manifest-json dist/update/manifest.json

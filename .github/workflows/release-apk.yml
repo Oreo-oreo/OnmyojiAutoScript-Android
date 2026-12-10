@@ -73,7 +73,8 @@ jobs:
         run: |
           mkdir -p upstream-oas/toolkit/Lib/site-packages
           pip install --no-deps --target upstream-oas/toolkit/Lib/site-packages paho-mqtt onepush
-          curl -fsSL "https://github.com/${REPO_NAME}/releases/latest/download/oas-runtime.zip" -o /tmp/prev-runtime.zip
+          curl -fsSL "https://github.com/${REPO_NAME}/releases/latest/download/oas-runtime.zip" -o /tmp/prev-runtime.zip || \
+            curl -fsSL "https://github.com/kongdr418/OnmyojiAutoScript-Android/releases/latest/download/oas-runtime.zip" -o /tmp/prev-runtime.zip
           python3 - << 'PY'
           import zipfile
           from pathlib import Path
