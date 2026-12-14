@@ -285,6 +285,8 @@ class RemoteSyncService : Service() {
             .put("logs", mergedLogs)
             .put("errorLogs", snapshot.optJSONArray("errorLogs") ?: JSONArray())
             .put("timeout", timeoutSec)
+            .put("appVersionCode", BuildConfig.VERSION_CODE)
+            .put("capabilities", JSONArray().put("check_update").put("apply_runtime_update"))
         if (includePresetValues) {
             obj.put("presetValues", presetValues)
         }
@@ -409,6 +411,12 @@ class RemoteSyncService : Service() {
                     TaskEngine.requestStop()
                     statePatch = buildSnapshotPatch()
                 }
+                "check_update" -> {
+                    resultObj = remoteCheckUpdate()
+                }
+                "apply_runtime_update" -> {
+                    resultObj = remoteApplyRuntimeUpdate(payload.optBoolean("force", false))
+                }
                 else -> throw IllegalArgumentException("未知远程指令：$type")
             }
 
@@ -423,6 +431,51 @@ class RemoteSyncService : Service() {
             httpJson("POST", "$baseUrl/api/device/ack", token, ack, readTimeoutMs = 10_000)
         } catch (_: Throwable) {
         }
+    }
+
+    private fun updateInfoJson(info: RemoteUpdateInfo): JSONObject {
+        val local = RuntimeUpdater.localRuntimeInfo(applicationContext)
+        return JSONObject()
+            .put("localRuntimeVersion", local.version)
+            .put("localRuntimeSha256", local.sha256)
+            .put("localAppVersion", BuildConfig.VERSION_NAME)
+            .put("localAppVersionCode", BuildConfig.VERSION_CODE)
+            .put("runtimeVersion", info.runtimeVersion)
+            .put("runtimeSha256", info.runtimeSha256)
+            .put("appVersion", info.appVersion)
+            .put("appVersionCode", info.appVersionCode)
+            .put("hasRuntimeUpdate", info.hasRuntimeUpdate)
+            .put("hasAppUpdate", info.hasAppUpdate)
+            .put("usedFallback", info.usedFallback)
+    }
+
+    private fun remoteCheckUpdate(): JSONObject {
+        val prefs = getSharedPreferences("MainActivity", 0)
+        val url = prefs.getString("updateManifestUrl", RuntimeUpdater.DEFAULT_MANIFEST_URL) ?: RuntimeUpdater.DEFAULT_MANIFEST_URL
+        val mirror = prefs.getString("updateMirrorPrefix", "") ?: ""
+        return updateInfoJson(RuntimeUpdater.checkUpdate(applicationContext, url, mirror))
+    }
+
+    /** Download + verify + unpack the runtime archive (config/ and log/ are preserved by RuntimeUpdater).
+     *  Takes effect after the app restarts, exactly like the in-app update button. */
+    private fun remoteApplyRuntimeUpdate(force: Boolean): JSONObject {
+        if (session.taskActive.get() && !force) {
+            throw IllegalStateException("脚本正在运行，请先停止脚本再更新")
+        }
+        val prefs = getSharedPreferences("MainActivity", 0)
+        val url = prefs.getString("updateManifestUrl", RuntimeUpdater.DEFAULT_MANIFEST_URL) ?: RuntimeUpdater.DEFAULT_MANIFEST_URL
+        val mirror = prefs.getString("updateMirrorPrefix", "") ?: ""
+        val info = RuntimeUpdater.checkUpdate(applicationContext, url, mirror)
+        if (!info.hasRuntimeUpdate) {
+            return updateInfoJson(info).put("applied", false).put("message", "脚本已是最新版本")
+        }
+        session.update("远程更新脚本包：${info.runtimeVersion}…")
+        RuntimeUpdater.applyRuntimeUpdate(applicationContext, info, mirror) { _, text -> session.update(text) }
+        session.update("脚本已更新到 ${info.runtimeVersion}，重启应用后生效")
+        return updateInfoJson(info.copy(hasRuntimeUpdate = false))
+            .put("applied", true)
+            .put("needRestart", true)
+            .put("message", "脚本已更新到 ${info.runtimeVersion}，重启应用后生效")
     }
 
     private fun startScriptRemotely(preset: String, task: String?) {

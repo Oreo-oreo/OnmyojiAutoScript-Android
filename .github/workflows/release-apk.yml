@@ -19,6 +19,14 @@ on:
         description: 'Release notes'
         required: false
         default: 'OASA Android 正式版'
+      apk_only:
+        description: 'true = build/upload APK only; do not replace runtime/update.json/mirrors'
+        required: false
+        default: 'false'
+      prerelease:
+        description: 'true = publish as prerelease (does not become releases/latest)'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -31,6 +39,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Clone upstream OAS
+        if: ${{ github.event.inputs.apk_only != 'true' }}
         env:
           OAS_REPO: ${{ github.event.inputs.oas_repo || 'kongdr418/OnmyojiAutoScript' }}
           OAS_REF: ${{ github.event.inputs.oas_ref || 'mine' }}
@@ -68,6 +77,7 @@ jobs:
         run: sh tools/build-frames.sh
 
       - name: Export oas-runtime.zip from upstream OAS
+        if: ${{ github.event.inputs.apk_only != 'true' }}
         env:
           REPO_NAME: ${{ github.repository }}
         run: |
@@ -121,6 +131,7 @@ jobs:
           RUNTIME_NOTES: ${{ github.event.inputs.runtime_notes || 'OASA Android 正式版' }}
           INPUT_TAG: ${{ github.event.inputs.release_tag }}
           REPO_NAME: ${{ github.repository }}
+          APK_ONLY: ${{ github.event.inputs.apk_only || 'false' }}
         run: |
           python3 - << 'PY'
           import datetime, hashlib, json, os, re, shutil
@@ -142,40 +153,47 @@ jobs:
           apk_sha = hashlib.sha256(apk_dst.read_bytes()).hexdigest()
           (dist / f'OASA-{app_ver}.apk.sha256').write_text(f'{apk_sha}  {apk_dst.name}\n', encoding='ascii')
 
-          upd = dist / 'update'
-          upd.mkdir(parents=True, exist_ok=True)
-          zip_src = Path('app/src/main/assets/runtime/oas-runtime.zip')
-          man_src = Path('app/src/main/assets/runtime/manifest.json')
-          shutil.copy2(zip_src, upd / 'oas-runtime.zip')
-          shutil.copy2(man_src, upd / 'manifest.json')
-          rt_sha = hashlib.sha256(zip_src.read_bytes()).hexdigest()
-          repo = os.environ['REPO_NAME']
-          base = f'https://github.com/{repo}/releases/latest/download'
-          payload = {
-              'runtimeVersion': datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime('%Y.%m.%d.%H%M'),
-              'runtimeArchiveUrl': f'{base}/oas-runtime.zip',
-              'runtimeSha256': rt_sha,
-              'runtimeManifestUrl': f'{base}/manifest.json',
-              'runtimeNotes': os.environ.get('RUNTIME_NOTES', ''),
-              'appVersion': app_ver,
-              'appVersionCode': app_code,
-              'appDownloadUrl': f'https://github.com/{repo}/releases/latest',
-              'appNotes': '',
-          }
-          (upd / 'update.json').write_text(json.dumps(payload, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+          apk_only = os.environ.get('APK_ONLY', 'false').strip().lower() == 'true'
+          if not apk_only:
+              upd = dist / 'update'
+              upd.mkdir(parents=True, exist_ok=True)
+              zip_src = Path('app/src/main/assets/runtime/oas-runtime.zip')
+              man_src = Path('app/src/main/assets/runtime/manifest.json')
+              shutil.copy2(zip_src, upd / 'oas-runtime.zip')
+              shutil.copy2(man_src, upd / 'manifest.json')
+              rt_sha = hashlib.sha256(zip_src.read_bytes()).hexdigest()
+              repo = os.environ['REPO_NAME']
+              base = f'https://github.com/{repo}/releases/latest/download'
+              payload = {
+                  'runtimeVersion': datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime('%Y.%m.%d.%H%M'),
+                  'runtimeArchiveUrl': f'{base}/oas-runtime.zip',
+                  'runtimeSha256': rt_sha,
+                  'runtimeManifestUrl': f'{base}/manifest.json',
+                  'runtimeNotes': os.environ.get('RUNTIME_NOTES', ''),
+                  'appVersion': app_ver,
+                  'appVersionCode': app_code,
+                  'appDownloadUrl': f'https://github.com/{repo}/releases/latest',
+                  'appNotes': '',
+              }
+              (upd / 'update.json').write_text(json.dumps(payload, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
               out.write(f'tag={tag}\n')
               out.write(f'apk={apk_dst.as_posix()}\n')
               out.write(f'apk_sha={apk_dst.as_posix()}.sha256\n')
-          print('Prepared release:', tag, apk_dst.name)
+              out.write(f'apk_only={"true" if apk_only else "false"}\n')
+              out.write(f'app_ver={app_ver}\n')
+              out.write(f'app_code={app_code}\n')
+          print('Prepared release:', tag, apk_dst.name, 'apk_only=', apk_only)
           PY
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release (full)
+        if: ${{ github.event.inputs.apk_only != 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: OASA ${{ steps.meta.outputs.tag }}
           body: ${{ github.event.inputs.runtime_notes || 'OASA Android 正式版' }}
+          prerelease: ${{ github.event.inputs.prerelease == 'true' }}
           files: |
             ${{ steps.meta.outputs.apk }}
             ${{ steps.meta.outputs.apk_sha }}
@@ -183,7 +201,20 @@ jobs:
             dist/update/oas-runtime.zip
             dist/update/manifest.json
 
+      - name: Publish GitHub Release (APK only)
+        if: ${{ github.event.inputs.apk_only == 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: OASA ${{ steps.meta.outputs.tag }}
+          body: ${{ github.event.inputs.runtime_notes || 'OASA Android APK' }}
+          prerelease: ${{ github.event.inputs.prerelease == 'true' }}
+          files: |
+            ${{ steps.meta.outputs.apk }}
+            ${{ steps.meta.outputs.apk_sha }}
+
       - name: Mirror Hot-Update Assets to Personal Server (if configured)
+        if: ${{ github.event.inputs.apk_only != 'true' }}
         env:
           OAS_PANEL_URL: ${{ secrets.OAS_PANEL_URL }}
           OAS_PANEL_TOKEN: ${{ secrets.OAS_PANEL_TOKEN }}
@@ -206,6 +237,7 @@ jobs:
           done
 
       - name: Mirror Hot-Update Assets to GitCode (if GITCODE_TOKEN is set)
+        if: ${{ github.event.inputs.apk_only != 'true' }}
         env:
           GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
         run: |
