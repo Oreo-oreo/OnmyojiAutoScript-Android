@@ -99,6 +99,28 @@ jobs:
           rm -f /tmp/prev-runtime.zip
           python3 tools/export-runtime.py --source upstream-oas
 
+      - name: Bundle currently published runtime into APK only build
+        if: ${{ github.event.inputs.apk_only == 'true' }}
+        env:
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          mkdir -p app/src/main/assets/runtime
+          curl -fsSL "https://github.com/${REPO_NAME}/releases/latest/download/oas-runtime.zip" -o app/src/main/assets/runtime/oas-runtime.zip
+          curl -fsSL "https://github.com/${REPO_NAME}/releases/latest/download/manifest.json" -o app/src/main/assets/runtime/manifest.json
+          python3 - << 'PY'
+          import hashlib, json
+          from pathlib import Path
+          zip_path = Path("app/src/main/assets/runtime/oas-runtime.zip")
+          man = json.loads(Path("app/src/main/assets/runtime/manifest.json").read_text(encoding="utf-8"))
+          sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+          expected = str(man.get("archiveSha256", "")).strip().lower()
+          print("bundled runtime sha256", sha)
+          print("manifest archiveSha256", expected)
+          if zip_path.stat().st_size < 1000000:
+              raise SystemExit("bundled runtime zip is too small")
+          if expected and sha != expected:
+              raise SystemExit("bundled runtime zip does not match manifest")
+          PY
       - name: Decode release signing keystore (if configured)
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
